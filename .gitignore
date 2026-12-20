@@ -1,0 +1,5 @@
+# 开发文档与调试脚本不进发布仓库，线上只需要 castle-defense.html + config.js
+*.md
+_*.js
+syntax.js
+node_modules/
