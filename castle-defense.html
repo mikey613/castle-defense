@@ -229,6 +229,12 @@
   #runReport .trBtn.on b{color:#9fe0b4}
   #runReport .trLine{margin-top:5px}
   #runReport .trLineName{font-size:10px;letter-spacing:2px;color:#7f95a6;margin:2px 0 1px}
+  #runReport .trSub{color:#7f95a6;font-size:10px;letter-spacing:0}
+  #runReport .trHint{font-size:10px;color:#6d8296;margin:0 0 3px;letter-spacing:0}
+  #runReport .trBtn span em{font-style:normal;color:#bfe0f2;font-weight:700}
+  #runReport .trBtn span .trArr{color:#5c90ad}
+  #runReport .trBtn.capp{background:rgba(60,120,90,.32);border-color:#3f6a58;opacity:.8;cursor:default}
+  #runReport .trBtn.capp b{color:#7fb894}
 </style>
 </head>
 <body>
@@ -848,7 +854,7 @@ const POP_TIME=.18,UPG_TIME=.25,SELL_TIME=.15,PULSE_TIME=.12,HEAVY_FLASH=.2;
    不再往里加未标定的项。修墙不写任何新存档字段——修完就是 broken=false + hp=maxHp，
    存档结构不变。 */
 const REPAIR_RATE=.06;
-function repairCost(seg){return Math.ceil(seg.maxHp*REPAIR_RATE*(hasTalent('d2')?0.5:1));}
+function repairCost(seg){return Math.ceil(seg.maxHp*REPAIR_RATE*(1-talentVal('d2',talentLevel('d2'))));}
 // 二次点击确认（2 秒内再点一次才真修）：不用 confirm，避免弹窗把游戏循环卡住
 let repairPending={seg:-1,until:0};
 
@@ -892,25 +898,27 @@ function maxLevelNow(){
   return Math.min(LV_HARD_CAP,base+(o>0?Math.floor(o/INF_LEVEL_EVERY):0));
 }
 function maxLevelFor(cores){return C.MAX_LEVEL+Math.floor(Math.max(0,cores||0)/10);}
-/* ---------- 天赋树：接线 config.TALENTS 的三系（探索系因缺对应系统暂不接） ----------
-   点数来源：每次转生 +1（累计 = prestigeCount），已花费 = 已点节点 cost 之和。
-   全部节点总成本 15 点，点数永远不够点满 → 必须取舍，这才是技能树。
-   （原先那三条「坚壁/开源/扩编」能点满，只是领奖顺序不同，是伪选择。）
-   同系内按顺序解锁：d2 需 d1、d3 需 d2 —— 这就是前置。
-   探索系的 x1/x2/x3 分别挂在 sortie/rare/tech 三个还没实现的系统上，先不显示。 */
+/* ---------- 天赋树：每个节点可无限升级（6.23） ----------
+   旧版 12 个节点固定成本、总成本 24 点：转生 15 次就吃掉一大半，之后每次转生换不来任何东西，
+   增量的感觉正是断在这里。现在每个节点都能一直买下去，成本按 1.45^等级 递增、收益线性叠加，
+   永远存在「下一次转生能买什么」——这是 Meta 循环该有的长尾。
+   数据形态：state.talents 从 ['d1','o2'] 改成 {d1:2,o2:1}（等级）；老档是数组，读进来每项按 1 级算。
+   前置关系保留：同系上一节点至少 1 级才能解锁下一个。 */
+const TALENT_COST_EXP=1.45;
+const TALENT_MAX_LV=200;
 const TALENT_NODES=[
-  {id:'d1',line:'defense',name:'加固墙体',desc:'城墙耐久 +20%',cost:1},
-  {id:'d2',line:'defense',name:'快速修复',desc:'修墙费用 -50%',cost:2},
-  {id:'d3',line:'defense',name:'铁壁',    desc:'漏怪伤害 -15%',cost:3},
-  {id:'o1',line:'offense',name:'弹道优化',desc:'全局伤害 +15%',cost:1},
-  {id:'o2',line:'offense',name:'暴击训练',desc:'10% 概率双倍伤害',cost:2},
-  {id:'o3',line:'offense',name:'战争机器',desc:'全局伤害 +25%',cost:3},
-  {id:'e1',line:'economy',name:'战利品',  desc:'金币收入 +25%',cost:1},
-  {id:'e2',line:'economy',name:'转生红利',desc:'转生核心 +20%',cost:2},
-  {id:'e3',line:'economy',name:'资本运作',desc:'离线收益 +50%',cost:3},
-  {id:'x1',line:'exploration',name:'侦察兵',  desc:'准备阶段多看 2 波',cost:1},
-  {id:'x2',line:'exploration',name:'遗物学者',desc:'遗物掉率 +30%',cost:2},
-  {id:'x3',line:'exploration',name:'远古知识',desc:'遗物槽位 +1',cost:3}
+  {id:'d1',line:'defense',    name:'加固墙体',cost:1,per:0.06,              fmt:v=>'+'+Math.round(v*100)+'% 耐久'},
+  {id:'d2',line:'defense',    name:'快速修复',cost:2,per:0.12,cap:0.80,     fmt:v=>'−'+Math.round(v*100)+'% 修墙费'},
+  {id:'d3',line:'defense',    name:'铁壁',    cost:3,per:0.05,cap:0.55,     fmt:v=>'−'+Math.round(v*100)+'% 漏怪伤害'},
+  {id:'o1',line:'offense',    name:'弹道优化',cost:1,per:0.05,              fmt:v=>'+'+Math.round(v*100)+'% 伤害'},
+  {id:'o2',line:'offense',    name:'暴击训练',cost:2,per:0.03,cap:0.60,     fmt:v=>'+'+Math.round(v*100)+'% 暴击'},
+  {id:'o3',line:'offense',    name:'战争机器',cost:3,per:0.08,              fmt:v=>'+'+Math.round(v*100)+'% 伤害'},
+  {id:'e1',line:'economy',    name:'战利品',  cost:1,per:0.06,              fmt:v=>'+'+Math.round(v*100)+'% 金币'},
+  {id:'e2',line:'economy',    name:'转生红利',cost:2,per:0.05,              fmt:v=>'+'+Math.round(v*100)+'% 核心'},
+  {id:'e3',line:'economy',    name:'资本运作',cost:3,per:0.15,              fmt:v=>'+'+Math.round(v*100)+'% 离线'},
+  {id:'x1',line:'exploration',name:'侦察兵',  cost:1,per:1,cap:5,           fmt:v=>'多看 '+v+' 波'},
+  {id:'x2',line:'exploration',name:'遗物学者',cost:2,per:0.08,              fmt:v=>'+'+Math.round(v*100)+'% 掉率'},
+  {id:'x3',line:'exploration',name:'远古知识',cost:3,per:1,cap:3,           fmt:v=>'槽位 '+v}
 ];
 const TALENT_LINES=[
   {key:'defense',name:'防御'},
@@ -918,25 +926,57 @@ const TALENT_LINES=[
   {key:'economy',name:'经济'},
   {key:'exploration',name:'探索'}
 ];
-const TALENT_TOTAL_COST=TALENT_NODES.reduce((s,n)=>s+n.cost,0);
-function talentsOf(st){
-  const raw=st&&st.talents;
-  const out=[];
-  if(Array.isArray(raw))for(const id of raw)
-    if(TALENT_NODES.some(n=>n.id===id)&&out.indexOf(id)<0)out.push(id);
+const TALENT_BY_ID={};for(const n of TALENT_NODES)TALENT_BY_ID[n.id]=n;
+// 旧 UI 用过的常量，保留以免外部引用报错；无限层后不再有「点满」这回事
+const TALENT_TOTAL_COST=0;
+
+// 存档形态归一：数组（老档）→ 每项 1 级；对象（新档）→ 逐项校验
+function parseTalentRaw(raw){
+  const out={};
+  if(Array.isArray(raw)){
+    for(const id of raw)if(TALENT_BY_ID[id])out[id]=(out[id]||0)+1;
+  }else if(raw&&typeof raw==='object'){
+    for(const n of TALENT_NODES){
+      const v=raw[n.id];
+      if(Number.isInteger(v)&&v>0)out[n.id]=Math.min(v,TALENT_MAX_LV);
+    }
+  }
   return out;
 }
-function hasTalent(id,st){
+/* 等级表按 state.talents 的引用做缓存：addGold 每次击杀都会问 hasTalent('e1')，
+   每次都重建对象会把割草时的帧时间吃掉。写入方一律「换对象」而不是原地改，缓存才能正确失效。 */
+const TALENT_LV_CACHE=new WeakMap();
+function talentLevels(st){
   const s=st||state;
-  if(!s)return false;
-  return talentsOf(s).indexOf(id)>=0;
+  if(!s)return {};
+  const hit=TALENT_LV_CACHE.get(s);
+  if(hit&&hit.raw===s.talents)return hit.lv;
+  const lv=parseTalentRaw(s.talents);
+  try{TALENT_LV_CACHE.set(s,{raw:s.talents,lv});}catch(e){}
+  return lv;
+}
+// 已点节点 id 列表（兼容旧调用方）
+function talentsOf(st){return Object.keys(talentLevels(st));}
+function talentLevel(id,st){return talentLevels(st)[id]||0;}
+function hasTalent(id,st){return talentLevel(id,st)>0;}
+// 某节点在指定等级下的实际数值（已应用上限）
+function talentVal(id,level){
+  const n=TALENT_BY_ID[id];
+  if(!n)return 0;
+  let v=n.per*level;
+  if(n.cap!==undefined)v=Math.min(n.cap,v);
+  return v;
+}
+// 买下一级（当前已到 level 级）要花多少点
+function talentCost(id,level){
+  const n=TALENT_BY_ID[id];
+  if(!n)return Infinity;
+  return Math.ceil(n.cost*Math.pow(TALENT_COST_EXP,level));
 }
 function talentSpent(st){
+  const L=talentLevels(st||state);
   let sum=0;
-  for(const id of talentsOf(st||state)){
-    const n=TALENT_NODES.find(x=>x.id===id);
-    if(n)sum+=n.cost;
-  }
+  for(const id in L)for(let i=0;i<L[id];i++)sum+=talentCost(id,i);
   return sum;
 }
 function talentPoints(st){
@@ -944,23 +984,32 @@ function talentPoints(st){
   if(!s)return 0;
   return Math.max(0,(s.prestigeCount|0)-talentSpent(s));
 }
-// 同系前置：本系上一个节点没点就锁着
+// 同系前置：本系上一个节点至少 1 级
 function talentLocked(id,st){
-  const node=TALENT_NODES.find(x=>x.id===id);
+  const node=TALENT_BY_ID[id];
   if(!node)return true;
   const same=TALENT_NODES.filter(x=>x.line===node.line);
   const i=same.indexOf(node);
   if(i<=0)return false;
   return !hasTalent(same[i-1].id,st);
 }
+function talentCapped(id,st){
+  const n=TALENT_BY_ID[id];
+  if(!n||n.cap===undefined)return false;
+  return talentVal(id,talentLevel(id,st))>=n.cap-1e-9;
+}
 function applyTalent(id){
   if(!state)return false;
-  if(hasTalent(id))return false;
-  if(talentLocked(id))return false;
-  const node=TALENT_NODES.find(x=>x.id===id);
+  const node=TALENT_BY_ID[id];
   if(!node)return false;
-  if(talentPoints()<node.cost)return false;
-  state.talents=talentsOf(state).concat(id);
+  if(talentLocked(id))return false;
+  const lv=talentLevel(id);
+  if(lv>=TALENT_MAX_LV)return false;
+  if(talentPoints()<talentCost(id,lv))return false;
+  // 换对象而不是原地改，WeakMap 缓存才能靠引用比对自动失效
+  const next=Object.assign({},talentLevels(state));
+  next[id]=lv+1;
+  state.talents=next;
   // 防御系的加成立刻反映到本局（此时仍在第 1 波准备阶段、没有炮台）
   if(state.wave===1&&state.phase==='build'&&(!state.turrets||state.turrets.length===0)){
     const hp=wallHPMax(state.cores,state);
@@ -972,12 +1021,12 @@ function applyTalent(id){
 }
 function wallHPMax(cores,st){
   const s=st===undefined?state:st;
-  const bonus=(hasTalent('d1',s)?0.20:0);
+  const bonus=talentVal('d1',talentLevel('d1',s));
   return Math.round(CFG.wallSegHP(cores)*(1+bonus)*relicWallMul(s));
 }
 // 进攻系全局伤害乘子（弹道优化 + 战争机器），fire 与压力预估共用同一处，避免两边算不一致
 function talentDmgMul(st){
-  return (hasTalent('o1',st)?1.15:1)*(hasTalent('o3',st)?1.25:1);
+  return (1+talentVal('o1',talentLevel('o1',st)))*(1+talentVal('o3',talentLevel('o3',st)));
 }
 
 /* ================= 遗物（局间掉落，跨转生永久保留） =================
@@ -1013,7 +1062,7 @@ function equippedOf(st){
 }
 function hasRelic(id,st){return (st||state)?relicsOf(st||state).indexOf(id)>=0:false;}
 function relicEquipped(id,st){return equippedOf(st).indexOf(id)>=0;}
-function relicSlots(st){return hasTalent('x3',st)?2:1;}
+function relicSlots(st){return 1+talentVal('x3',talentLevel('x3',st));}
 // 某一乘区的遗物累加值（只算已装备的）
 function relicSum(key,st){
   let sum=0;
@@ -1042,7 +1091,7 @@ function toggleRelic(id){
 // 清完一波后滚一次掉落。池子空了就折金币，避免后期无收益。
 function rollRelicDrop(w){
   const boss=CFG.waveType(w)==='boss';
-  const p=(boss?0.18:0.08)*(hasTalent('x2')?1.3:1);
+  const p=(boss?0.18:0.08)*(1+talentVal('x2',talentLevel('x2')));
   if(Math.random()>=p)return null;
   const pool=RELICS.filter(r=>!hasRelic(r.id));
   if(!pool.length){
@@ -1108,7 +1157,7 @@ function offlineGain(st){
   if(!(s.turrets&&s.turrets.length))return null;   // 场上没塔=没输出，不给挂机钱
   const rate=goldPerSec(s);
   if(rate<=0)return null;             // 没有波次数据（新档）就不给
-  const mul=(hasTalent('e3',s)?1.5:1);
+  const mul=1+talentVal('e3',talentLevel('e3',s));
   const gold=Math.floor(rate*sec*(C.OFFLINE_RATE||0)*mul);
   if(gold<=0)return null;
   return {sec:Math.floor(sec),gold,rate};
@@ -1346,8 +1395,8 @@ const SEEN_KEY=SAVE_KEY+'.seen';   // 最后活动时间，离线收益用；与
 let dirty=false,lastSaveAt=0;
 
 function newGame(){
-  const hp=wallHPMax(0,{talents:[]});
-  return{wave:1,gold:startGoldNow(0),cores:0,prestigeCount:0,talents:[],turrets:[],
+  const hp=wallHPMax(0,{talents:{}});
+  return{wave:1,gold:startGoldNow(0),cores:0,prestigeCount:0,talents:{},turrets:[],
     relics:[],equipped:[],pace:[],
     walls:Array.from({length:SEG_COUNT},(_,i)=>({segment:i,hp,maxHp:hp,broken:false})),
     enemies:[],phase:'build',buildTimer:C.BUILD_WINDOW,spawnQueue:[],spawnTimer:0,spawnGap:0,running:true,
@@ -1366,7 +1415,8 @@ function recordBestWave(w){
 // 金币收入的统一出口：所有「获得金币」都走这里，顺带累计 totalGoldEarned（支出仍直接 -=）
 function addGold(n){
   if(!(n>0))return;
-  if(hasTalent('e1'))n=Math.round(n*1.25);   // 战利品：金币收入 +25%
+  const tl=talentVal('e1',talentLevel('e1'));   // 战利品：金币收入 +6%/级
+  if(tl>0)n=Math.round(n*(1+tl));
   const rg=relicSum('gold');
   if(rg>0)n=Math.round(n*(1+rg));             // 账本：金币收入 +15%
   state.gold+=n;
@@ -1384,7 +1434,7 @@ function snapshot(){
     muted:!!muted,tutorialDone:!!state.tutorialDone,
     // 本局统计随存档走：一局可以跨刷新，结算卡的金币/击杀分桶不能归零
     runGold:runGold|0,runKills:Object.assign({},runKills),
-    talents:talentsOf(state),
+    talents:Object.assign({},talentLevels(state)),
     relics:relicsOf(state),equipped:equippedOf(state),
     pace:paceOf(state),
     turrets:state.turrets.map(t=>({cell:t.cell,typeId:t.typeId,level:t.level,branch:t.branch||null,target:t.target||null})),
@@ -2290,7 +2340,7 @@ function fire(t,def,tg,cx,cy,dps,pen,splash,bounce,br){
   const ang=Math.atan2(enemyY(tg)-cy,tg.x-cx);
   const mx=cx+Math.cos(ang)*18,my=cy+Math.sin(ang)*18;
   // 暴击：天赋 10% + 补给卡叠加（上限 50%），双倍伤害
-  const critRate=((hasTalent('o2')?0.10:0)+draftFx.crit);
+  const critRate=((talentVal('o2',talentLevel('o2')))+draftFx.crit);
   const crit=(critRate>0&&Math.random()<critRate)?2:1;
   // 单发伤害按「基础攻速 × 分支攻速」折算：连射流单发更小、射速更快，总 DPS 不被攻速倍率重复放大
   const effSpd=Math.max((def.atkSpd||1)*((br&&br.spd)||1),.2);
@@ -2546,7 +2596,7 @@ function update(dt){
       if(lane>=0){
         const seg=state.walls[lane];
         const wasBroken=seg.broken;
-        seg.hp-=e.wallDmg*(hasTalent('d3')?0.85:1)*(1-relicSum('leak'));   // 铁壁 -15% / 壁垒 -20%
+        seg.hp-=e.wallDmg*(1-talentVal('d3',talentLevel('d3')))*(1-relicSum('leak'));   // 铁壁 每级 -5% / 壁垒 -20%
         /* 巨兽撞墙必须和小怪拉开体感：否则玩家只看到墙血数字变了，不知道「这波输了」。
            额外再啃 30% 段耐久 + 全屏重震 + 大字告警；不直接判负（判负仍只由总耐久归零产生）。 */
         if(e.boss){
@@ -2677,7 +2727,7 @@ function doPrestige(){
   const snap={wave:state.wave,kills:killCount,gold:runGold,killMap:Object.assign({},runKills),
     top:towerDmgList().list,coresBefore:state.cores};
   const bestGain=recordBestWave(state.wave);
-  state.cores+=Math.round(CFG.prestigeCore(state.wave)*(hasTalent('e2')?1.2:1)*(1+relicSum('core'))*contractCoreMul());   // 转生红利/囤积者/契约
+  state.cores+=Math.round(CFG.prestigeCore(state.wave)*(1+talentVal('e2',talentLevel('e2')))*(1+relicSum('core'))*contractCoreMul());   // 转生红利/囤积者/契约
   state.prestigeCount=(state.prestigeCount||0)+1;
   state.wave=1;state.turrets=[];
   runSeed=((Math.random()*1e9)|0);   // 新一局换一套波次构成
@@ -2703,26 +2753,34 @@ function doPrestige(){
   maybeContract();
 }
 
-/* ---------- 天赋面板 ----------
-   点数不够点满全部节点，同系按顺序解锁，所以这里是真正的取舍而不是「按顺序领奖」。
+/* ---------- 天赋面板（无限层） ----------
+   每个节点一直能买，显示「当前等级 · 现值 → 下一级值 · 下一级要多少点」。
    点完会立刻按新天赋重算本局城墙耐久（此时还在第 1 波准备、没有炮台，重算安全）。 */
 function talentCanPickAny(){
   const pts=talentPoints();
-  return TALENT_NODES.some(n=>!hasTalent(n.id)&&!talentLocked(n.id)&&pts>=n.cost);
+  return TALENT_NODES.some(n=>!talentCapped(n.id)&&!talentLocked(n.id)&&pts>=talentCost(n.id,talentLevel(n.id)));
 }
 function talentPickHTML(){
   const pts=talentPoints(),spent=talentSpent();
-  const head=`<div class="trHd">天赋树 · 可分配 <b>${pts}</b> 点（已用 ${spent}/${TALENT_TOTAL_COST}）</div>`;
+  const head=`<div class="trHd">天赋树 · 可分配 <b>${pts}</b> 点　<span class="trSub">已投入 ${spent}</span></div>`+
+    `<div class="trHint">每级成本 ×1.45 递增，可无限升级</div>`;
   const body=TALENT_LINES.map(line=>{
     const nodes=TALENT_NODES.filter(n=>n.line===line.key);
     const rows=nodes.map(n=>{
-      const owned=hasTalent(n.id);
-      const locked=!owned&&talentLocked(n.id);
-      const poor=!owned&&!locked&&pts<n.cost;
-      const cls=owned?' on':(locked?' lock':'');
-      const tag=owned?'已点':(locked?'未解锁':(poor?n.cost+'点 · 点数不足':n.cost+'点'));
-      return `<button class="trBtn${cls}"${owned||locked||poor?' disabled':''} data-talent="${n.id}">`+
-        `<b>${n.name}</b><i>${tag}</i><span>${n.desc}</span></button>`;
+      const lv=talentLevel(n.id);
+      const locked=talentLocked(n.id);
+      const capped=talentCapped(n.id);
+      const cost=talentCost(n.id,lv);
+      const poor=!locked&&!capped&&pts<cost;
+      const cls=capped?' capp':(locked?' lock':'');
+      const tag=capped?'已满':(locked?'未解锁':(poor?cost+'点 不足':cost+'点'));
+      const nowT=n.fmt(talentVal(n.id,lv));
+      const nextT=n.fmt(talentVal(n.id,lv+1));
+      const desc=capped?`<em>Lv.${lv}</em> ${nowT}`
+        :(lv>0?`<em>Lv.${lv}</em> ${nowT} <span class="trArr">→</span> ${nextT}`
+              :`${nextT} <span class="trArr">（Lv.1）</span>`);
+      return `<button class="trBtn${cls}${lv>0?' on':''}"${locked||poor||capped?' disabled':''} data-talent="${n.id}">`+
+        `<b>${n.name}</b><i>${tag}</i><span>${desc}</span></button>`;
     }).join('');
     return `<div class="trLine"><div class="trLineName">${line.name}</div>${rows}</div>`;
   }).join('');
@@ -3956,7 +4014,7 @@ function wavePressure(w){
     const def=TURRETS.find(x=>x.id===t.typeId);
     if(!def||slotDisabled(t.cell))continue;
     dps+=CFG.turretDPS(def.baseDPS,t.level)*pw*eventDmgMul(def,w)*powerMul(w)
-      *talentDmgMul()*relicDmgMul()*(hasTalent('o2')?1.1:1)*resonanceMul(t.cell);
+      *talentDmgMul()*relicDmgMul()*(1+talentVal('o2',talentLevel('o2')))*resonanceMul(t.cell);
   }
   const fastest=speeds.length?Math.max(...speeds):0;
   const firstArrive=fastest>0?(SPAWN_X-WALL_FACE)/fastest:0;
@@ -4032,10 +4090,11 @@ function wavePreviewHTML(){
     }).join('　');
     html+=`<div class="pvPress" style="color:#ffc37a">⚠ 下一波 ${need}</div>`;
   }
-  // 侦察兵：把后面 2 波的构成提前摊开，方便决定这波留多少金币
-  if(hasTalent('x1')){
+  // 侦察兵：把后面 N 波的构成提前摊开，方便决定这波留多少金币
+  const x1n=Math.round(talentVal('x1',talentLevel('x1')));
+  if(x1n>0){
     const fut=[];
-    for(let i=1;i<=2;i++){
+    for(let i=1;i<=x1n;i++){
       const nw=w+i,nwc=waveComp(nw),agg2={};
       for(const it of nwc.comp)agg2[it.e.id]=(agg2[it.e.id]||0)+it.count;
       const parts=Object.keys(agg2).filter(k=>agg2[k]>0)
