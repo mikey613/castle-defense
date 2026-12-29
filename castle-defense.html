@@ -139,7 +139,7 @@
   #whiteFlash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:15}
   /* 局内三选一：每 5 波一次的补给卡 */
   #draftMask{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:59;display:none}
-  #draftPanel,#contractPanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:none;z-index:60;
+  #draftPanel,#contractPanel,#cursePanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:none;z-index:60;
     background:rgba(14,18,24,.98);border:1px solid #3d5a78;border-radius:8px;padding:16px 18px;
     box-shadow:0 12px 44px rgba(0,0,0,.75);width:auto;min-width:600px;max-width:92vw}
   .drTitle{font-family:monospace;font-weight:bold;font-size:clamp(14px,.9vw,17px);color:#cfe6ff;letter-spacing:1px}
@@ -160,6 +160,13 @@
     margin-bottom:6px;align-self:flex-start}
   .dr-rare .drTag{background:rgba(122,94,207,.22);color:#c0aaff}
   .dr-epic .drTag{background:rgba(201,161,58,.22);color:#ffd76a}
+  /* 诅咒换牌：选一条负面词条换一次额外三选一；也可以不选直接开打 */
+  .drSkip{display:block;width:100%;margin-top:12px;padding:8px;background:transparent;border:1px solid #3a4a5a;
+    border-radius:5px;color:#8fa8bd;font-family:monospace;font-size:clamp(11px,.78vw,13px);letter-spacing:1px;cursor:pointer}
+  .drSkip:hover{color:#dfe9f2;border-color:#5a7a92;background:rgba(40,60,80,.4)}
+  .drCard.dr-curse{border-color:#8a3a4a;box-shadow:inset 0 0 0 1px rgba(200,70,90,.35),0 0 12px rgba(200,70,90,.18)}
+  .drCard.dr-curse:hover{border-color:#e06070;background:#2e1a20}
+  .dr-curse .drTag{background:rgba(200,70,90,.22);color:#ff9aa8}
   /* 首屏：只在全新存档（未完成引导）时出现，老档直接进战场 */
   #introScreen{position:fixed;inset:0;z-index:900;display:none;flex-direction:column;
     align-items:center;justify-content:center;gap:0;text-align:center;
@@ -279,6 +286,7 @@
 <div id="draftMask"></div>
 <div id="draftPanel"></div>
 <div id="contractPanel"></div>
+<div id="cursePanel"></div>
 <div id="relicPanel"></div>
 <div id="relicToast"></div>
 <button id="giveUpBtn">放弃</button>
@@ -1430,11 +1438,25 @@ const RUN_MODS=[
   {id:'boom',     name:'爆裂弹头',desc:'全塔伤害 +20% · 建塔 +20% 金',dmg:1.2,cost:1.2}
 ];
 const RUN_MOD_BY_ID={};for(const m of RUN_MODS)RUN_MOD_BY_ID[m.id]=m;
+/* ---------- 开局诅咒换牌（6.27） ----------
+   轮回开局可选一条负面词条，代价换一次额外的三选一。不选也能直接开打：
+   这就是 Roguelite 的「赌注」按钮 —— 想要更强就得先接受更差。 */
+const RUN_CURSES=[
+  {id:'c_hp',  name:'嗜血潮',  desc:'敌人血量 +25%',hp:1.25},
+  {id:'c_slow',name:'迟滞',    desc:'全塔攻速 −15%',spd:0.85},
+  {id:'c_poor',name:'清贫',    desc:'金币收益 −20%',gold:0.8},
+  {id:'c_dull',name:'钝刃',    desc:'全塔伤害 −15%',dmg:0.85},
+  {id:'c_inf', name:'通货膨胀',desc:'建塔费用 +25%',cost:1.25},
+  {id:'c_wall',name:'豆腐渣',  desc:'城墙耐久 −20%',wall:0.8}
+];
+const RUN_CURSE_BY_ID={};for(const c of RUN_CURSES)RUN_CURSE_BY_ID[c.id]=c;
 // 词条乘子：传承模式恒为 1，轮回模式按本局词条连乘
 function runMul(k){
-  if(!RUN||!RUN.modIds)return 1;
+  if(!RUN)return 1;
   let m=1;
-  for(const id of RUN.modIds){const md=RUN_MOD_BY_ID[id];if(md&&md[k])m*=md[k];}
+  for(const id of (RUN.modIds||[])){const md=RUN_MOD_BY_ID[id];if(md&&md[k])m*=md[k];}
+  const cu=RUN.curseId?RUN_CURSE_BY_ID[RUN.curseId]:null;
+  if(cu&&cu[k])m*=cu[k];
   return m;
 }
 // 程序化生成：四条线各抽 2 级（共 8 个可用塔）+ 2 条起手词条
@@ -1525,7 +1547,7 @@ function snapshot(){
 
 function runSnapshot(){
   const s=snapshot();
-  s.run={pool:(RUN&&RUN.pool)||[],modIds:(RUN&&RUN.modIds)||[],cap:RUN_WAVE_CAP};
+  s.run={pool:(RUN&&RUN.pool)||[],modIds:(RUN&&RUN.modIds)||[],curseId:(RUN&&RUN.curseId)||null,cap:RUN_WAVE_CAP};
   return s;
 }
 function saveState(){
@@ -1658,6 +1680,7 @@ function loadState(){
       const r=d.run||{};
       RUN={pool:Array.isArray(r.pool)?r.pool.filter(id=>TURRETS.some(x=>x.id===id)):runPoolRoll(),
            modIds:Array.isArray(r.modIds)?r.modIds.filter(id=>RUN_MOD_BY_ID[id]):runModRoll(),
+           curseId:(r.curseId&&RUN_CURSE_BY_ID[r.curseId])?r.curseId:null,
            cap:RUN_WAVE_CAP};
     }catch(e2){RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP};}
   }
@@ -2790,7 +2813,7 @@ function update(dt){
     if(tg){
       t.aimAngle=Math.atan2(enemyY(tg)-cy,tg.x-cx);
       if(t.cool<=0){
-        t.cool=1/Math.max((def.atkSpd||1)*(br&&br.spd?br.spd:1)*draftFx.spd*(overclockT>0?OVERCLOCK_MUL:1)*(boostT>0?2:1),.2);
+        t.cool=1/Math.max((def.atkSpd||1)*(br&&br.spd?br.spd:1)*draftFx.spd*runMul('spd')*(overclockT>0?OVERCLOCK_MUL:1)*(boostT>0?2:1),.2);
         fire(t,def,tg,cx,cy,dps,pen,splash,bounce,br);
       }
     }
@@ -2873,6 +2896,7 @@ function runFinish(win){
     `<div class="row"><span class="k">本局击杀</span><b>${kills}</b></div>`+
     `<div class="row"><span class="k">本局金币</span><b>${runGold|0}</b></div>`+
     `<div class="bk">词条：${mods.map(m=>esc(m.name)).join(' · ')||'无'}</div>`+
+    `<div class="bk">诅咒：${(RUN&&RUN.curseId&&RUN_CURSE_BY_ID[RUN.curseId])?esc(RUN_CURSE_BY_ID[RUN.curseId].name):'无'}</div>`+
     `<div class="row"><span class="k">轮回层数</span><b>Lv.${tier}${win?' → Lv.'+(tier+1):''}</b></div>`+
     `<div class="rec">传承点 +${pts}（已并入主档，传承模式天赋树可用）</div>`+
     `<div class="trWrap"><button class="trBtn" id="backMeta">回到传承模式</button></div>`;
@@ -2883,8 +2907,37 @@ function runFinish(win){
 }
 
 /* ---------- 开一局轮回：随机塔池 + 随机词条，主档不动 ---------- */
+function openRunCurse(){
+  const el=document.getElementById('cursePanel');
+  if(!el)return;
+  const picks=[],all=RUN_CURSES.slice();
+  while(picks.length<3&&all.length)picks.push(all.splice(Math.floor(Math.random()*all.length),1)[0]);
+  el.innerHTML=`<div class="drTitle">轮回开局 · 诅咒换牌<span class="drHint">接受一条诅咒，立刻换一次额外三选一</span></div>`+
+    '<div class="drRow">'+picks.map((c,i)=>
+      `<button class="drCard dr-curse" data-cur="${i}"><i class="drTag">诅咒</i>`+
+      `<b style="color:#ff9aa8">${esc(c.name)}</b><span>${esc(c.desc)}</span></button>`).join('')+'</div>'+
+    '<button class="drSkip" data-cur="skip">不换 · 直接开打</button>';
+  el.style.display='block';
+  el.onclick=(e)=>{
+    const b=e.target&&e.target.closest?e.target.closest('[data-cur]'):null;
+    if(!b)return;
+    const key=b.getAttribute('data-cur');
+    el.style.display='none';el.onclick=null;
+    if(key==='skip'){showRelicToast('未接受诅咒 · 本局照常开始');return;}
+    applyRunCurse(picks[+key]);
+  };
+}
+function applyRunCurse(c){
+  if(!c||!RUN)return;
+  RUN.curseId=c.id;
+  // 耐久类诅咒立刻落到城墙上，其余靠 runMul 在各自出口生效
+  if(c.wall)for(const s of state.walls){s.maxHp=Math.round(s.maxHp*c.wall);s.hp=Math.min(s.hp,s.maxHp);}
+  showRelicToast(`接受诅咒 <b style="color:#ff9aa8">${esc(c.name)}</b> · ${esc(c.desc)}`);
+  saveNow();
+  openDraft();   // 代价换来的那次三选一
+}
 function startRun(){
-  RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP};
+  RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP,curseId:null};
   state=newGame();
   const wm=runMul('wall');
   if(wm!==1)for(const s of state.walls){s.maxHp=Math.round(s.maxHp*wm);s.hp=s.maxHp;}
@@ -5236,6 +5289,7 @@ if(!state.tutorialDone)tutorialStep=1;
       try{localStorage.removeItem(RUN_KEY);}catch(e){}
       startRun();
       enter();
+      openRunCurse();   // 开局赌注：诅咒换一次额外三选一
       return;
     }
     // 传承模式：有存档才需要二次确认，新档直接开
