@@ -1459,7 +1459,9 @@ function runMul(k){
   if(cu&&cu[k])m*=cu[k];
   return m;
 }
-// 程序化生成：四条线各抽 2 级（共 8 个可用塔）+ 2 条起手词条
+// 程序化生成：四条线各抽 2 座（共 8 座可用塔）+ 2 条起手词条
+// 关键约束（6.28）：每条线必须保住自己的「1 级塔」（mg1/fl1/ic1/el1）——
+// 否则会抽到「最便宜的塔 120 金起」而开局只有 180 金，直接变成死局。
 function runPoolRoll(){
   const pre={mg:[],fl:[],ic:[],el:[]};
   for(const d of TURRETS){const k=String(d.id).slice(0,2);if(pre[k])pre[k].push(d.id);}
@@ -1467,7 +1469,9 @@ function runPoolRoll(){
   for(const k in pre){
     const arr=pre[k].slice();
     for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));const t=arr[i];arr[i]=arr[j];arr[j]=t;}
-    for(let i=0;i<2&&i<arr.length;i++)pool.push(arr[i]);
+    const low=arr.filter(id=>/1$/.test(id)),hi=arr.filter(id=>!/1$/.test(id));
+    if(low.length)pool.push(low[0]);          // 这条线的廉价起步塔，永远在池里
+    if(hi.length)pool.push(hi[0]);            // 再随机带一座高阶塔
   }
   return pool;
 }
@@ -2240,9 +2244,10 @@ const RUN_DRAFT_POOL=[
   {id:'r_exec',name:'处决令',tier:'epic',once:true,desc:'暴击率 +15% · 穿透 +1',color:'#ff5470',
     apply(){draftFx.crit=Math.min(.6,draftFx.crit+.15);draftFx.pierce=Math.min(2,draftFx.pierce+1);}}
 ];
-function openDraft(){
+function openDraft(opt){
   const el=document.getElementById('draftPanel');
   if(!el||draftHold)return;
+  const forceRare=!!(opt&&opt.forceRare);   // 诅咒换来的这一手：必出质变卡，赌注才够甜
   const pool=(isRun()?DRAFT_POOL.concat(RUN_DRAFT_POOL):DRAFT_POOL).filter(draftUsable);
   const rare=pool.filter(c=>c.tier==='rare'||c.tier==='epic');
   const base=pool.filter(c=>c.tier!=='rare'&&c.tier!=='epic');
@@ -2250,7 +2255,7 @@ function openDraft(){
   /* 保底：只要还有质变卡没拿过，就有 80% 概率塞一张进三选一，
      剩下两张从普通卡里抽。质变卡拿完以后自动退回纯普通卡池。
      轮回模式提到 100%：这个模式的乐趣就是「每 5 波来一张狠卡」。 */
-  if(rare.length&&(isRun()||Math.random()<.8))cards.push(rare.splice(Math.floor(Math.random()*rare.length),1)[0]);
+  if(rare.length&&(forceRare||isRun()||Math.random()<.8))cards.push(rare.splice(Math.floor(Math.random()*rare.length),1)[0]);
   const rest=base.concat(rare);
   while(cards.length<3&&rest.length)cards.push(rest.splice(Math.floor(Math.random()*rest.length),1)[0]);
   if(!cards.length)return;
@@ -2934,7 +2939,7 @@ function applyRunCurse(c){
   if(c.wall)for(const s of state.walls){s.maxHp=Math.round(s.maxHp*c.wall);s.hp=Math.min(s.hp,s.maxHp);}
   showRelicToast(`接受诅咒 <b style="color:#ff9aa8">${esc(c.name)}</b> · ${esc(c.desc)}`);
   saveNow();
-  openDraft();   // 代价换来的那次三选一
+  openDraft({forceRare:true});   // 代价换来的那次三选一：必带质变卡
 }
 function startRun(){
   RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP,curseId:null};
@@ -4640,6 +4645,9 @@ function updHUD(){
     `里程碑 ${mileCount()}/${MILESTONES.length}${mileNext()?` · 距 ${mileNext()} 波`:''}<br>`+
     (infOver(state.wave)>0?`<span style="color:#8ecbff">无尽 +${infOver(state.wave)} · 塔上限 L${maxLevelNow()}</span><br>`:'')+
     (draftPicked.length?`<span style="color:#8ecbff">补给 ${draftPicked.length} 张 · 伤害 ${Math.round((draftFx.atk-1)*100)>=0?'+':''}${Math.round((draftFx.atk-1)*100)}%</span><br>`:'')+
+    (isRun()?`<span style="color:#7fd4e6">词条 ${esc(((RUN&&RUN.modIds)||[]).map(id=>RUN_MOD_BY_ID[id]).filter(Boolean).map(m=>m.name).join(' · ')||'无')}</span><br>`:'')+
+    (isRun()&&RUN&&RUN.curseId&&RUN_CURSE_BY_ID[RUN.curseId]
+      ?`<span style="color:#ff9aa8">诅咒 ${esc(RUN_CURSE_BY_ID[RUN.curseId].name)}</span><br>`:'')+
     (contract?`<span style="color:${contract.color}">契约 ${esc(contract.name)} · 核心×${contract.core.toFixed(2)}</span><br>`:'')+
     `炮位 ${state.turrets.length}/${cap}<br>`+
     `击杀 ${killCount}`;
