@@ -1861,6 +1861,23 @@ function buildWave(w){
       e.wallDmg=Math.round((e.wallDmg||C.LEAK_DMG)*1.6);
     }
   }
+  /* 轮回模式守关巨兽（6.26）：第 10 / 20 / 30 波各追加一只强化巨兽。
+     血量按本波总血的比例给（0.7 / 0.7 / 0.9），比普通怪慢、撞墙更狠，
+     击杀给一笔重赏 —— 轮回局需要一个「每十波一个坎」的节拍器。 */
+  if(isRun()&&(w===10||w===20||w===30)&&q.length){
+    const be=(C.ENEMIES||[]).find(e=>e.bossOnly)||null;
+    if(be){
+      const total=q.reduce((s,e)=>s+e.maxHp,0);
+      const hp=Math.round(total*(w===30?.9:.7));
+      const speed=CFG.enemySpeed(w)*PPM*(be.speedMul||1)*PACE*.9;
+      q.push({typeId:be.id,name:be.name,hp,maxHp:hp,speed,
+        x:SPAWN_X+40,yOff:0,spdJit:1,lane:Math.floor(Math.random()*SEG_COUNT),alive:true,
+        special:be.special||'none',mech:'',mechCfg:null,isShard:false,stealthA:1,hidden:false,
+        healT:0,shieldOn:false,shieldT:0,shieldCd:1.6,shieldA:0,jamT:0,
+        wallDmg:Math.round((be.wallDmg||C.LEAK_DMG)*1.5),boss:true,runBoss:true,
+        arrive:0,flash:0,phase:0});
+    }
+  }
   return q;
 }
 
@@ -2418,6 +2435,13 @@ function hurt(e,amt,pen,heavy,src){
       sparks.push({x:e.x,y:laneY(e.lane)+(e.yOff||0)-8,r:7,life:.24,maxLife:.24,color:'#8fd8a0',ring:true});
     }
     addGold(killGold(state.wave));   // 含事件 goldMul（击杀掉落口径，不影响清波固定金币）
+    // 轮回守关巨兽：重赏 + 全屏提示，让「这个坎过了」有明确的兑现
+    if(e.runBoss){
+      addGold(300+state.wave*10);
+      floatTexts.push({x:cv.width*.5,y:cv.height*.34,text:'守关巨兽斩杀  +'+(300+state.wave*10)+'金',
+        vy:-16,life:2,maxLife:2,big:true,color:'#ffd24a'});
+      sfxPrestige();
+    }
     const est0=ENEMY_STYLE[e.typeId]||DEF_ENEMY;
     if(est0.boss){
       spawnBossBurst(e);
@@ -2811,12 +2835,12 @@ function update(dt){
     }
     // 尸潮清场：换成上升琶音，让「刚扫完一整波」听起来和普通波不一样
     if(hordeWave(state.wave))sfxHordeClear();
+    // 轮回模式封顶：打满 30 波就地结算，不进入无尽段（放在三选一之前，避免卡片叠在一起）
+    if(isRun()&&state.wave>=RUN_WAVE_CAP){runFinish(true);return;}
     // 每 5 波给一次战地补给（此刻 state.wave 还是「刚清完的那一波」）
     if(state.wave%5===0)openDraft();
     waveBanner={wave:state.wave,t:0,max:.6};
     for(const t of state.turrets)t.ping=.35;
-    // 轮回模式封顶：打满 30 波就地结算，不进入无尽段
-    if(isRun()&&state.wave>=RUN_WAVE_CAP){runFinish(true);return;}
     state.wave++;state.phase='build';state.buildTimer=C.BUILD_WINDOW;sfxClear();markDirty();
   }
 
