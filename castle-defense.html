@@ -1461,6 +1461,16 @@ function runModRoll(){
 function towerAllowed(id){return !isRun()||!RUN||!RUN.pool||RUN.pool.indexOf(id)>=0;}
 // 建塔实际花费（词条可能改动）
 function towerCost(def){return Math.max(1,Math.round(def.cost*runMul('cost')));}
+/* ---------- 轮回难度阶梯（Ascension，6.25） ----------
+   每通关一次轮回升一层：敌人血量 +10%/层（封顶 10 层 = ×2.0），传承点收益 +50%/层。
+   独立 key，不写主档 —— 传承模式的 21 字段仍然一个不动。 */
+const TIER_KEY='castleDefense.run.tier',TIER_CAP=10;
+function runTier(){
+  try{const n=parseInt(localStorage.getItem(TIER_KEY)||'0',10);return Math.max(0,Math.min(TIER_CAP,n||0));}catch(e){return 0;}
+}
+function bumpTier(){
+  try{localStorage.setItem(TIER_KEY,String(Math.min(TIER_CAP,runTier()+1)));}catch(e){}
+}
 
 let dirty=false,lastSaveAt=0;
 
@@ -2025,7 +2035,8 @@ function waveComp(w){
   // 都从 waveComp 取 hpEach，不再各自乘一遍，避免口径分叉。
   if(PACE_HP!==1)comp=comp.map(it=>({e:it.e,hpEach:it.hpEach*PACE_HP,count:it.count}));
   // 轮回模式词条：血量乘子放在最后一步，预览/压力预估/实建都从 comp 取，口径一致
-  const rh=runMul('hp');
+  // 难度阶梯：每通关一层 +10% 血量（最高 10 层 → ×2.0）
+  const rh=runMul('hp')*(1+0.10*runTier());
   if(rh!==1)comp=comp.map(it=>({e:it.e,hpEach:it.hpEach*rh,count:it.count}));
   return {comp,ev};
 }
@@ -2165,27 +2176,47 @@ const DRAFT_POOL=[
     apply(){draftFx.headshot=1;}},
 ];
 function draftUsable(c){
-  if(c.once&&draftFx[c.id])return false;   // 质变卡本局只给一次，拿过就不再出现
+  if(c.once&&draftPicked.indexOf(c.name)>=0)return false;   // 本局只给一次：按已拿的名字判，新老卡通用
   if(c.id==='freeUp')return state.turrets.some(t=>t.level<maxLevelNow());
   if(c.id==='wall')return state.walls.some(s=>!s.broken&&s.hp<s.maxHp-1);
   return true;
 }
+/* ---------- 轮回模式专属卡池（6.25） ----------
+   传承模式的三选一偏稳健；轮回模式奖励「敢赌」，所以这里塞的是高风险高回报的牌：
+   拿钱换墙、拿射程换伤害、拿命换金币。只在 isRun() 时并入卡池。 */
+const RUN_DRAFT_POOL=[
+  {id:'r_late',name:'战地物资',tier:'common',desc:'立刻获得 180 金币',color:'#ffd24a',
+    apply(){addGold(180);}},
+  {id:'r_glass',name:'玻璃炮塔',tier:'rare',desc:'全塔伤害 +25% · 射程 −10%',color:'#ff9a7a',
+    apply(){draftFx.atk+=.25;draftFx.range=Math.max(.7,draftFx.range-.1);}},
+  {id:'r_double',name:'双联装',tier:'rare',desc:'全塔攻速 +25% · 伤害 −10%',color:'#9fe8b0',
+    apply(){draftFx.spd+=.25;draftFx.atk=Math.max(.6,draftFx.atk-.1);}},
+  {id:'r_vet',name:'老兵整编',tier:'rare',once:true,desc:'所有已建炮塔免费 +1 级',color:'#ffb85c',
+    apply(){for(const t of state.turrets)if(t.level<maxLevelNow())t.level++;}},
+  {id:'r_rush',name:'淘金热',tier:'rare',once:true,desc:'击杀金币 +50%，立刻损失 25% 城墙耐久',color:'#ffd24a',
+    apply(){draftFx.gold+=.5;for(const s of state.walls)if(!s.broken)s.hp=Math.max(1,s.hp-s.maxHp*.25);}},
+  {id:'r_bulwark',name:'钢铁壁垒',tier:'rare',once:true,desc:'城墙耐久上限 +30%，并修复 50%',color:'#a8d08a',
+    apply(){for(const s of state.walls){s.maxHp=Math.round(s.maxHp*1.3);if(!s.broken)s.hp=Math.min(s.maxHp,s.hp+s.maxHp*.5);}}},
+  {id:'r_exec',name:'处决令',tier:'epic',once:true,desc:'暴击率 +15% · 穿透 +1',color:'#ff5470',
+    apply(){draftFx.crit=Math.min(.6,draftFx.crit+.15);draftFx.pierce=Math.min(2,draftFx.pierce+1);}}
+];
 function openDraft(){
   const el=document.getElementById('draftPanel');
   if(!el||draftHold)return;
-  const pool=DRAFT_POOL.filter(draftUsable);
+  const pool=(isRun()?DRAFT_POOL.concat(RUN_DRAFT_POOL):DRAFT_POOL).filter(draftUsable);
   const rare=pool.filter(c=>c.tier==='rare'||c.tier==='epic');
   const base=pool.filter(c=>c.tier!=='rare'&&c.tier!=='epic');
   const cards=[];
   /* 保底：只要还有质变卡没拿过，就有 80% 概率塞一张进三选一，
-     剩下两张从普通卡里抽。质变卡拿完以后自动退回纯普通卡池。 */
-  if(rare.length&&Math.random()<.8)cards.push(rare.splice(Math.floor(Math.random()*rare.length),1)[0]);
+     剩下两张从普通卡里抽。质变卡拿完以后自动退回纯普通卡池。
+     轮回模式提到 100%：这个模式的乐趣就是「每 5 波来一张狠卡」。 */
+  if(rare.length&&(isRun()||Math.random()<.8))cards.push(rare.splice(Math.floor(Math.random()*rare.length),1)[0]);
   const rest=base.concat(rare);
   while(cards.length<3&&rest.length)cards.push(rest.splice(Math.floor(Math.random()*rest.length),1)[0]);
   if(!cards.length)return;
   cards.sort(()=>Math.random()-.5);   // 打散顺序，别让质变卡永远卡在第一位
   draftCur=cards;draftHold=true;
-  el.innerHTML=`<div class="drTitle">战地补给 · 三选一<span class="drHint">本局有效 · 第 ${state.wave} 波达成</span></div>`+
+  el.innerHTML=`<div class="drTitle">${isRun()?'轮回馈赠 · 三选一':'战地补给 · 三选一'}<span class="drHint">本局有效 · 第 ${state.wave} 波达成</span></div>`+
     '<div class="drRow">'+cards.map((c,i)=>{
       const tier=c.tier||'common';
       const tag=tier==='epic'?'<i class="drTag">史诗 · 质变</i>':tier==='rare'?'<i class="drTag">稀有 · 质变</i>':'';
@@ -2797,7 +2828,9 @@ function update(dt){
    让每一次轮回都在给传承模式充值 —— 两套循环互为燃料。 */
 function runFinish(win){
   const reached=Math.max(1,state.wave|0);
-  const pts=Math.max(1,Math.floor(reached/5)+(win?4:0));
+  const tier=runTier();
+  const pts=Math.max(1,Math.round((Math.floor(reached/5)+(win?4:0))*(1+0.5*tier)));
+  if(win)bumpTier();
   try{
     const raw=localStorage.getItem(SAVE_KEY);
     const d=raw?JSON.parse(raw):null;
@@ -2816,6 +2849,7 @@ function runFinish(win){
     `<div class="row"><span class="k">本局击杀</span><b>${kills}</b></div>`+
     `<div class="row"><span class="k">本局金币</span><b>${runGold|0}</b></div>`+
     `<div class="bk">词条：${mods.map(m=>esc(m.name)).join(' · ')||'无'}</div>`+
+    `<div class="row"><span class="k">轮回层数</span><b>Lv.${tier}${win?' → Lv.'+(tier+1):''}</b></div>`+
     `<div class="rec">传承点 +${pts}（已并入主档，传承模式天赋树可用）</div>`+
     `<div class="trWrap"><button class="trBtn" id="backMeta">回到传承模式</button></div>`;
   runReport.style.display='block';
@@ -4521,7 +4555,7 @@ function updHUD(){
     :'';
   const inf=infOver(state.wave);
   const denom=isRun()?RUN_WAVE_CAP:C.WIN_WAVE;
-  const hudHTML=(isRun()?`<span style="color:#7fd4e6">轮回</span> `:'')+
+  const hudHTML=(isRun()?`<span style="color:#7fd4e6">轮回 Lv.${runTier()}</span> `:'')+
     `波次 <b>${state.wave}</b>${inf?' <span style="color:#ffd24a">无尽 +'+inf+'</span>':(denom?' / '+denom:'')}<br>`+
     evLine+
     `金币 <b style="color:#fd4">${state.gold}</b><br>`+
@@ -5140,7 +5174,7 @@ if(!state.tutorialDone)tutorialStep=1;
   const paintMode=()=>{
     for(const b of modeBtns)b.classList.toggle('on',b.getAttribute('data-mode')===GAME_MODE);
     if(nt)nt.innerHTML=isRun()
-      ? '每局随机 <b>8 座塔</b> + <b>2 条词条</b>，打满 30 波通关；本局归零，打到第几波折算成传承点写回主档'
+      ? `轮回 Lv.<b>${runTier()}</b> · 每局随机 <b>8 座塔</b> + <b>2 条词条</b>，打满 30 波通关；通关升 1 层（敌人更厚、传承点更多）`
       : '永久属性：转生换天赋点，天赋每个节点可<b>无限升级</b>，成本按 1.45 倍递增';
   };
   paintMode();
