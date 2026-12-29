@@ -170,6 +170,12 @@
   #introScreen .inS{font:15px monospace;letter-spacing:3px;color:#8fa8bd}
   #introScreen .inS b{color:#ffd88a;font-weight:normal}
   #introScreen .inBtns{display:flex;gap:14px;margin-top:30px;flex-wrap:wrap;justify-content:center}
+  #introScreen .inMode{display:flex;gap:10px;margin-top:24px;justify-content:center;flex-wrap:wrap}
+  #introScreen .modeBtn{font:bold 13px monospace;letter-spacing:2px;color:#9fc3dd;background:rgba(20,34,46,.7);
+    border:1px solid #33505f;border-radius:3px;padding:7px 14px;cursor:pointer}
+  #introScreen .modeBtn:hover{background:rgba(50,90,120,.55);border-color:#4f7893;color:#e6f2fa}
+  #introScreen .modeBtn.on{color:#0d1218;background:linear-gradient(180deg,#9fd8e8,#67a8c2);border-color:#2f5f78}
+  #introScreen .inNote{margin-top:10px;font-family:monospace;font-size:clamp(11px,.68vw,13px);color:#6d8496;letter-spacing:1px;line-height:1.7;max-width:640px}
   #introScreen .inBtn{font:bold 18px monospace;letter-spacing:4px;color:#0d1218;
     background:linear-gradient(180deg,#9fd8b4,#5da878);border:none;border-radius:5px;padding:14px 40px;cursor:pointer;
     box-shadow:0 6px 24px rgba(90,180,130,.32)}
@@ -288,6 +294,11 @@
   <div class="inSub">WALL　DEFENSE</div>
   <div class="inRule"></div>
   <div class="inS">纯 Canvas 塔防　·　清波　·　转生　·　<b>补给三选一</b></div>
+  <div class="inMode" id="introMode">
+    <button class="modeBtn" data-mode="meta">传承模式 · 增量</button>
+    <button class="modeBtn" data-mode="run">轮回模式 · 30 波</button>
+  </div>
+  <div class="inNote" id="introNote"></div>
   <div class="inBtns">
     <button class="inBtn" id="introContinue">继 续 游 戏</button>
     <button class="inBtn ghost" id="introNew">新 的 开 始</button>
@@ -1392,6 +1403,65 @@ let state=null,menuUpd=null,menuReqs=[],menuGoldSnap=-1;   // menuReqs：当前�
 
 const SAVE_KEY='castleDefense.v1',SAVE_VER=1,SAVE_THROTTLE=200;
 const SEEN_KEY=SAVE_KEY+'.seen';   // 最后活动时间，离线收益用；与主档分开，节流写不会污染主档
+
+/* ================= 双模式（6.24）：传承 Meta / 轮回 Run =================
+   传承模式 = Meta-Progression：现有玩法，靠转生换天赋点，涨的是永久属性。
+   轮回模式 = Run-based Roguelite：每局随机塔池 + 随机词条，30 波封顶，死了本局归零，
+              但结算会把「这局打到哪」折算成天赋点写回主档 —— 两套循环互相喂养。
+   约束：模式标记单独存 MODE_KEY，不进主档；轮回存档写明 RUN_KEY，绝不写 SAVE_KEY，
+        主档 21 字段原样不动。 */
+const MODE_KEY='castleDefense.mode',RUN_KEY='castleDefense.run.v1',RUN_WAVE_CAP=30;
+let GAME_MODE='meta';
+try{if(localStorage.getItem(MODE_KEY)==='run')GAME_MODE='run';}catch(e){}
+let RUN=null;   // {pool:[],modIds:[],cap}，只在本局有效
+function isRun(){return GAME_MODE==='run';}
+function setMode(m){
+  GAME_MODE=(m==='run'?'run':'meta');
+  try{localStorage.setItem(MODE_KEY,GAME_MODE);}catch(e){}
+}
+const RUN_MODS=[
+  {id:'sharp',    name:'锋利弹药',desc:'全塔伤害 +25%',dmg:1.25},
+  {id:'thick',    name:'厚甲敌军',desc:'敌人血量 +20% · 金币 +15%',hp:1.2,gold:1.15},
+  {id:'greed',    name:'贪婪契约',desc:'金币 +30% · 敌人血量 +10%',gold:1.3,hp:1.1},
+  {id:'glass',    name:'玻璃大炮',desc:'全塔伤害 +40% · 城墙耐久 −25%',dmg:1.4,wall:0.75},
+  {id:'frugal',   name:'节俭建塔',desc:'建塔 −25% 金 · 金币收益 −15%',cost:0.75,gold:0.85},
+  {id:'steel',    name:'钢筋城墙',desc:'城墙耐久 +40% · 金币 −10%',wall:1.4,gold:0.9},
+  {id:'precision',name:'精密校准',desc:'全塔伤害 +15% · 敌人血量 −10%',dmg:1.15,hp:0.9},
+  {id:'boom',     name:'爆裂弹头',desc:'全塔伤害 +20% · 建塔 +20% 金',dmg:1.2,cost:1.2}
+];
+const RUN_MOD_BY_ID={};for(const m of RUN_MODS)RUN_MOD_BY_ID[m.id]=m;
+// 词条乘子：传承模式恒为 1，轮回模式按本局词条连乘
+function runMul(k){
+  if(!RUN||!RUN.modIds)return 1;
+  let m=1;
+  for(const id of RUN.modIds){const md=RUN_MOD_BY_ID[id];if(md&&md[k])m*=md[k];}
+  return m;
+}
+// 程序化生成：四条线各抽 2 级（共 8 个可用塔）+ 2 条起手词条
+function runPoolRoll(){
+  const pre={mg:[],fl:[],ic:[],el:[]};
+  for(const d of TURRETS){const k=String(d.id).slice(0,2);if(pre[k])pre[k].push(d.id);}
+  const pool=[];
+  for(const k in pre){
+    const arr=pre[k].slice();
+    for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));const t=arr[i];arr[i]=arr[j];arr[j]=t;}
+    for(let i=0;i<2&&i<arr.length;i++)pool.push(arr[i]);
+  }
+  return pool;
+}
+function runModRoll(){
+  const all=RUN_MODS.map(m=>m.id).slice(),out=[];
+  while(out.length<2&&all.length){
+    const i=Math.floor(Math.random()*all.length);
+    out.push(all.splice(i,1)[0]);
+  }
+  return out;
+}
+// 这一局允许建哪些塔：传承模式全开；轮回模式只开本局池子
+function towerAllowed(id){return !isRun()||!RUN||!RUN.pool||RUN.pool.indexOf(id)>=0;}
+// 建塔实际花费（词条可能改动）
+function towerCost(def){return Math.max(1,Math.round(def.cost*runMul('cost')));}
+
 let dirty=false,lastSaveAt=0;
 
 function newGame(){
@@ -1419,6 +1489,8 @@ function addGold(n){
   if(tl>0)n=Math.round(n*(1+tl));
   const rg=relicSum('gold');
   if(rg>0)n=Math.round(n*(1+rg));             // 账本：金币收入 +15%
+  const rn=runMul('gold');                     // 轮回模式词条
+  if(rn!==1)n=Math.round(n*rn);
   state.gold+=n;
   state.totalGoldEarned+=n;
   runGold+=n;   // 本局流入，结算卡用
@@ -1441,9 +1513,15 @@ function snapshot(){
     walls:state.walls.map(w=>({hp:Math.max(0,Math.round(w.hp)),broken:!!w.broken}))};
 }
 
+function runSnapshot(){
+  const s=snapshot();
+  s.run={pool:(RUN&&RUN.pool)||[],modIds:(RUN&&RUN.modIds)||[],cap:RUN_WAVE_CAP};
+  return s;
+}
 function saveState(){
   try{
-    localStorage.setItem(SAVE_KEY,JSON.stringify(snapshot()));
+    const run=isRun();
+    localStorage.setItem(run?RUN_KEY:SAVE_KEY,JSON.stringify(run?runSnapshot():snapshot()));
     localStorage.setItem(SEEN_KEY,String(wallClock()));
   }catch(e){}
 }
@@ -1560,9 +1638,20 @@ function applySave(p){
 
 function loadState(){
   let raw=null;
-  try{raw=localStorage.getItem(SAVE_KEY);}catch(e){return null;}
+  try{raw=localStorage.getItem(isRun()?RUN_KEY:SAVE_KEY);}catch(e){return null;}
   const p=parseSave(raw);
-  return p?applySave(p):null;
+  if(!p)return null;
+  if(isRun()){
+    // 轮回局：把本局的塔池/词条一起恢复，否则续跑会变成「无池子 = 什么塔都不能建」
+    try{
+      const d=JSON.parse(raw)||{};
+      const r=d.run||{};
+      RUN={pool:Array.isArray(r.pool)?r.pool.filter(id=>TURRETS.some(x=>x.id===id)):runPoolRoll(),
+           modIds:Array.isArray(r.modIds)?r.modIds.filter(id=>RUN_MOD_BY_ID[id]):runModRoll(),
+           cap:RUN_WAVE_CAP};
+    }catch(e2){RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP};}
+  }
+  return applySave(p);
 }
 
 /* ---------- 存档导出 / 导入（纯本地 base64，不加依赖、不联网） ---------- */
@@ -1935,6 +2024,9 @@ function waveComp(w){
   // 节奏拉伸的血量补偿统一在这里做：所有消费方（buildWave / wavePressure / 预览）
   // 都从 waveComp 取 hpEach，不再各自乘一遍，避免口径分叉。
   if(PACE_HP!==1)comp=comp.map(it=>({e:it.e,hpEach:it.hpEach*PACE_HP,count:it.count}));
+  // 轮回模式词条：血量乘子放在最后一步，预览/压力预估/实建都从 comp 取，口径一致
+  const rh=runMul('hp');
+  if(rh!==1)comp=comp.map(it=>({e:it.e,hpEach:it.hpEach*rh,count:it.count}));
   return {comp,ev};
 }
 /* ---------- 波次构成随机化 ----------
@@ -2629,7 +2721,7 @@ function update(dt){
     const cx=cellCX(t.cell),cy=cellCY(t.cell);
     const br=branchOf(t,def);
     const r=def.range*PPM*(br&&br.range?br.range:1)*draftFx.range;
-    let dps=towerDPS(def,t.level)*eventDmgMul(def,state.wave)*powerMul(state.wave)*talentDmgMul()*relicDmgMul()*draftFx.atk*resonanceMul(t.cell);
+    let dps=towerDPS(def,t.level)*eventDmgMul(def,state.wave)*powerMul(state.wave)*talentDmgMul()*relicDmgMul()*draftFx.atk*resonanceMul(t.cell)*runMul('dmg');
     if(br&&br.dmg)dps*=br.dmg;
     const pen=hasPen(def),splash=isSplash(def);
     let bounce=chainCount(def)+draftFx.pierce;
@@ -2692,10 +2784,59 @@ function update(dt){
     if(state.wave%5===0)openDraft();
     waveBanner={wave:state.wave,t:0,max:.6};
     for(const t of state.turrets)t.ping=.35;
+    // 轮回模式封顶：打满 30 波就地结算，不进入无尽段
+    if(isRun()&&state.wave>=RUN_WAVE_CAP){runFinish(true);return;}
     state.wave++;state.phase='build';state.buildTimer=C.BUILD_WINDOW;sfxClear();markDirty();
   }
 
-  if(state.walls.every(s=>s.broken))doPrestige();
+  if(state.walls.every(s=>s.broken)){if(isRun())runFinish(false);else doPrestige();}
+}
+
+/* ---------- 轮回模式结算（6.24） ----------
+   Run-based Roguelite 的收口：本局归零，但把「打到第几波」折算成天赋点写回主档，
+   让每一次轮回都在给传承模式充值 —— 两套循环互为燃料。 */
+function runFinish(win){
+  const reached=Math.max(1,state.wave|0);
+  const pts=Math.max(1,Math.floor(reached/5)+(win?4:0));
+  try{
+    const raw=localStorage.getItem(SAVE_KEY);
+    const d=raw?JSON.parse(raw):null;
+    if(d&&typeof d==='object'){
+      d.prestigeCount=Math.max(0,(d.prestigeCount|0)+pts);
+      localStorage.setItem(SAVE_KEY,JSON.stringify(d));
+    }
+  }catch(e){}
+  state.running=false;speedMul=0;
+  try{localStorage.removeItem(RUN_KEY);}catch(e){}
+  const mods=((RUN&&RUN.modIds)||[]).map(id=>RUN_MOD_BY_ID[id]).filter(Boolean);
+  const kills=Object.keys(runKills||{}).reduce((a,k)=>a+(runKills[k]|0),0);
+  runReport.innerHTML=`<div class="rrTitle"><span>轮回结算</span></div>`+
+    `<div class="row"><span class="k">结果</span><b style="color:${win?'#9fe0b4':'#f66'}">${win?'轮回通关':'城墙全破'}</b></div>`+
+    `<div class="row"><span class="k">到达波次</span><b>${reached} / ${RUN_WAVE_CAP}</b></div>`+
+    `<div class="row"><span class="k">本局击杀</span><b>${kills}</b></div>`+
+    `<div class="row"><span class="k">本局金币</span><b>${runGold|0}</b></div>`+
+    `<div class="bk">词条：${mods.map(m=>esc(m.name)).join(' · ')||'无'}</div>`+
+    `<div class="rec">传承点 +${pts}（已并入主档，传承模式天赋树可用）</div>`+
+    `<div class="trWrap"><button class="trBtn" id="backMeta">回到传承模式</button></div>`;
+  runReport.style.display='block';
+  const bm=document.getElementById('backMeta');
+  if(bm)bm.onclick=()=>{setMode('meta');try{location.reload();}catch(e){}};
+  runKills={};runGold=0;
+}
+
+/* ---------- 开一局轮回：随机塔池 + 随机词条，主档不动 ---------- */
+function startRun(){
+  RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP};
+  state=newGame();
+  const wm=runMul('wall');
+  if(wm!==1)for(const s of state.walls){s.maxHp=Math.round(s.maxHp*wm);s.hp=s.maxHp;}
+  runSeed=((Math.random()*1e9)|0);
+  resetDraft();
+  killCount=0;runKills={};runGold=0;
+  state.tutorialDone=true;tutorialStep=0;
+  saveNow();
+  const mods=RUN.modIds.map(id=>RUN_MOD_BY_ID[id]).filter(Boolean);
+  showRelicToast(`轮回开局 · ${mods.map(m=>`<b>${esc(m.name)}</b>`).join(' + ')}`);
 }
 
 /* ---------- 放弃本局：中途退出，结算 bestWave 但不结算转生核心 ---------- */
@@ -4379,7 +4520,9 @@ function updHUD(){
     ?`<span style="color:${evNow.id==='blood_moon'?'#ff9a8a':'#b9c6d0'}">${esc(evNow.name)}</span><br>`
     :'';
   const inf=infOver(state.wave);
-  const hudHTML=`波次 <b>${state.wave}</b>${inf?' <span style="color:#ffd24a">无尽 +'+inf+'</span>':(C.WIN_WAVE?' / '+C.WIN_WAVE:'')}<br>`+
+  const denom=isRun()?RUN_WAVE_CAP:C.WIN_WAVE;
+  const hudHTML=(isRun()?`<span style="color:#7fd4e6">轮回</span> `:'')+
+    `波次 <b>${state.wave}</b>${inf?' <span style="color:#ffd24a">无尽 +'+inf+'</span>':(denom?' / '+denom:'')}<br>`+
     evLine+
     `金币 <b style="color:#fd4">${state.gold}</b><br>`+
     `核心 ${state.cores}<br>`+
@@ -4708,15 +4851,15 @@ function openMenu(idx){
     syncTowerUnlock();
     for(const g of TURRET_GROUPS){
       if(!g.items.length)continue;
-      const avail=g.items.filter(d=>towerUnlocked.has(d.id));
+      const avail=g.items.filter(d=>towerUnlocked.has(d.id)&&towerAllowed(d.id));
       if(!avail.length){
-        // 整条线还没到解锁波次：只留一行灰字，让玩家知道「后面还有东西」，但不占三行
-        const need=Math.min(...g.items.map(d=>UNLOCK_AT[d.id]||1));
+        const byWave=g.items.filter(d=>!towerUnlocked.has(d.id));
+        const need=byWave.length?Math.min(...byWave.map(d=>UNLOCK_AT[d.id]||1)):0;
         const hd=document.createElement('div');
         hd.className='grp';
         hd.style.opacity='.42';
         hd.innerHTML=`<span class="dot" style="background:${g.color}"></span>${g.name}`+
-          `<span style="float:right;font-size:10px">第 ${need} 波解锁</span>`;
+          `<span style="float:right;font-size:10px">${need?'第 '+need+' 波解锁':'本轮未开放'}</span>`;
         menu.appendChild(hd);
         continue;
       }
@@ -4732,10 +4875,11 @@ function openMenu(idx){
         menu.appendChild(tip);
       }
       for(const def of avail){
-        const bb=menuBtn(`<span class="nm">${def.name}</span><span class="cost" style="color:${state.gold>=def.cost?'#fd4':'#f66'}">${def.cost}金</span>`,
-          {disabled:state.gold<def.cost,borderColor:g.color,cost:def.cost,
+        const pc=towerCost(def);
+        const bb=menuBtn(`<span class="nm">${def.name}</span><span class="cost" style="color:${state.gold>=pc?'#fd4':'#f66'}">${pc}金</span>`,
+          {disabled:state.gold<pc,borderColor:g.color,cost:pc,
            onClick:()=>{if(state.turrets.some(t=>t.cell===idx))return;
-             state.gold-=def.cost;
+             state.gold-=pc;
              state.turrets.push({cell:idx,typeId:def.id,level:1,target:'first',aimAngle:Math.PI,recoil:0,cool:0,flash:0,popT:0,dmg:0});
              tutorialAdvance(1);
              markDirty();}});
@@ -4864,6 +5008,11 @@ resetBtn.addEventListener('click',()=>{
 
 giveUpBtn.addEventListener('click',()=>{
   if(!state||!state.running||state.phase==='win')return;
+  if(isRun()){
+    if(!confirm(`放弃这次轮回？\n第 ${state.wave} 波结算，按波次折算传承点。`))return;
+    runFinish(false);
+    return;
+  }
   if(!confirm(`放弃本局？\n当前第 ${state.wave} 波会结算为历史最高波次，但不获得转生核心。`))return;
   abortRun();
 });
@@ -4965,7 +5114,10 @@ try{
     try{history.replaceState(null,'',location.pathname);}catch(e2){}
   }
 }catch(e){}
-state=loadState()||newGame();
+const loadedSave=loadState();
+state=loadedSave||newGame();
+// 轮回模式下没有轮回存档时，先摇一套塔池/词条，保证点炮位时有东西可建
+if(isRun()&&!RUN)RUN={pool:runPoolRoll(),modIds:runModRoll(),cap:RUN_WAVE_CAP};
 if(!state.tutorialDone)tutorialStep=1;
 /* 首屏：每次都展示（这是唯一能交代标题、玩法、存档进度的地方）。
    经典做法：有存档给「继续游戏」，另起一局单独一个按钮且要二次确认；
@@ -4975,15 +5127,35 @@ if(!state.tutorialDone)tutorialStep=1;
   if(!is)return;
   const ic=document.getElementById('introContinue'),
         inw=document.getElementById('introNew'),
-        im=document.getElementById('introMeta');
-  const hasSave=!!(state&&((state.wave||1)>1||(state.bestWave||0)>0||(state.totalKills||0)>0||(state.turrets||[]).length));
+        im=document.getElementById('introMeta'),
+        md=document.getElementById('introMode'),
+        nt=document.getElementById('introNote');
+  const hasSave=!!loadedSave;
   const prevSpeed=speedMul;
   is.style.display='flex';
   speedMul=0;   // 首屏期间冻结战场
+  const modeBtns=[];
+  // 测试桩里的 DOM 桩没有 querySelectorAll，退化处理让整页仍能加载
+  if(md&&typeof md.querySelectorAll==='function')for(const b of md.querySelectorAll('[data-mode]'))modeBtns.push(b);
+  const paintMode=()=>{
+    for(const b of modeBtns)b.classList.toggle('on',b.getAttribute('data-mode')===GAME_MODE);
+    if(nt)nt.innerHTML=isRun()
+      ? '每局随机 <b>8 座塔</b> + <b>2 条词条</b>，打满 30 波通关；本局归零，打到第几波折算成传承点写回主档'
+      : '永久属性：转生换天赋点，天赋每个节点可<b>无限升级</b>，成本按 1.45 倍递增';
+  };
+  paintMode();
+  for(const b of modeBtns)b.addEventListener('click',()=>{
+    const m=b.getAttribute('data-mode');
+    if(m===GAME_MODE)return;
+    setMode(m);
+    try{location.reload();}catch(e){paintMode();}
+  });
   if(ic)ic.style.display=hasSave?'':'none';
   if(inw)inw.textContent=hasSave?'新 的 开 始':'开 始 游 戏';
-  if(im&&hasSave){
-    im.innerHTML=`第 <b>${state.wave}</b> 波 · 最高 <b>${state.bestWave||0}</b> 波 · 核心 <b>${state.cores||0}</b> · 累计击杀 <b>${state.totalKills||0}</b>`;
+  if(im){
+    im.innerHTML=isRun()
+      ? (hasSave?`轮回进行中 · 第 <b>${state.wave}</b> / ${RUN_WAVE_CAP} 波 · 击杀 <b>${state.totalKills||0}</b>`:'')
+      : (hasSave?`第 <b>${state.wave}</b> 波 · 最高 <b>${state.bestWave||0}</b> 波 · 核心 <b>${state.cores||0}</b> · 累计击杀 <b>${state.totalKills||0}</b>`:'');
   }
   const enter=()=>{
     is.style.display='none';
@@ -4995,7 +5167,20 @@ if(!state.tutorialDone)tutorialStep=1;
   let armed=false;
   if(ic)ic.addEventListener('click',enter);
   if(inw)inw.addEventListener('click',()=>{
-    // 有存档才需要二次确认，新档直接开
+    if(isRun()){
+      // 轮回模式：重开只是换一套塔池与词条，主档一点不动
+      if(hasSave&&!armed){
+        armed=true;inw.textContent='再点一次换新轮回';inw.classList.add('warn');
+        setTimeout(()=>{if(!armed)return;armed=false;inw.textContent='新 的 开 始';inw.classList.remove('warn');},3000);
+        return;
+      }
+      armed=false;inw.classList.remove('warn');
+      try{localStorage.removeItem(RUN_KEY);}catch(e){}
+      startRun();
+      enter();
+      return;
+    }
+    // 传承模式：有存档才需要二次确认，新档直接开
     if(hasSave&&!armed){
       armed=true;
       inw.textContent='再点一次确认清档';
@@ -5011,7 +5196,7 @@ if(!state.tutorialDone)tutorialStep=1;
     enter();
   });
 })();
-applyOffline();   // 离线收益：只在页面启动时结算一次，走的是上次的真实清波速率
+if(!isRun())applyOffline();   // 离线收益只属于传承模式：轮回局归零，不给挂机钱
 syncMuteBtn();
 syncGuideBadge();   // 启动时按当前进度决定图鉴按钮是否带红点
 requestAnimationFrame(loop);
