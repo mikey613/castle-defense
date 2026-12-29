@@ -143,6 +143,9 @@
     background:rgba(14,18,24,.98);border:1px solid #3d5a78;border-radius:8px;padding:16px 18px;
     box-shadow:0 12px 44px rgba(0,0,0,.75);width:auto;min-width:600px;max-width:92vw}
   .drTitle{font-family:monospace;font-weight:bold;font-size:clamp(14px,.9vw,17px);color:#cfe6ff;letter-spacing:1px}
+  /* 轮回结算：这张卡一出来就明确「别打了」，战场与操作栏一起压暗（logic 早已冻结） */
+  body.runOver #cv{filter:brightness(.5) saturate(.6)}
+  body.runOver #hud,body.runOver #skillBar,body.runOver #bottomBar{opacity:.32;pointer-events:none}
   .drHint{float:right;font-family:monospace;font-size:clamp(11px,.8vw,14px);color:#7d8f9e;letter-spacing:0;line-height:20px}
   .drRow{display:flex;gap:10px;margin-top:14px;align-items:stretch}
   .drCard{flex:1;min-width:180px;background:#1b2430;border:1px solid #35506b;border-radius:6px;
@@ -873,7 +876,10 @@ const POP_TIME=.18,UPG_TIME=.25,SELL_TIME=.15,PULSE_TIME=.12,HEAVY_FLASH=.2;
    不再往里加未标定的项。修墙不写任何新存档字段——修完就是 broken=false + hp=maxHp，
    存档结构不变。 */
 const REPAIR_RATE=.06;
-function repairCost(seg){return Math.ceil(seg.maxHp*REPAIR_RATE*(1-talentVal('d2',talentLevel('d2'))));}
+/* 加注期间修墙费翻倍（6.29）：之前加注只有「敌人血 +40%」这一个代价，
+   而金币 ×1.8 又让修墙随手就来，赌注变成稳赚。现在赌的时候连「兜底」都要加钱。 */
+function betRepairMul(){return (typeof betArmed!=='undefined'&&betArmed)?2:1;}
+function repairCost(seg){return Math.ceil(seg.maxHp*REPAIR_RATE*(1-talentVal('d2',talentLevel('d2')))*betRepairMul());}
 // 二次点击确认（2 秒内再点一次才真修）：不用 confirm，避免弹窗把游戏循环卡住
 let repairPending={seg:-1,until:0};
 
@@ -1196,7 +1202,14 @@ function applyOffline(){
 function startGoldNow(cores){
   return Math.round(CFG.startGold(cores)*(1+relicSum('startGold')));
 }
-function slotCapNow(wave){return Math.max(1,CFG.slotCap(wave)-contractSlotCut());}
+/* 轮回模式炮位提前封顶（6.29）：传承模式靠天赋涨炮位，轮回模式没有天赋，
+   炮位一路从 6 涨到 10 会让「再建一座」永远比「升级」划算，钱全变成新塔、塔全停在 L1。
+   封顶 8 之后，多出来的金币只能进升级 —— 这是把「赚的钱」变成「手里的强度」的关键阀门。 */
+const RUN_SLOT_CAP=8;
+function slotCapNow(wave){
+  const base=Math.max(1,CFG.slotCap(wave)-contractSlotCut());
+  return isRun()?Math.min(RUN_SLOT_CAP,base):base;
+}
 let shards=[];          // 击杀碎裂短线段
 let ghostTurrets=[];    // 出售时的缩小残影
 let waveBanner=null;    // 清波横幅 {wave,t,max}
@@ -1419,6 +1432,8 @@ const SEEN_KEY=SAVE_KEY+'.seen';   // 最后活动时间，离线收益用；与
    约束：模式标记单独存 MODE_KEY，不进主档；轮回存档写明 RUN_KEY，绝不写 SAVE_KEY，
         主档 21 字段原样不动。 */
 const MODE_KEY='castleDefense.mode',RUN_KEY='castleDefense.run.v1',RUN_WAVE_CAP=30;
+/* 轮回模式清波回血（6.29）：完好段每波回 25%，破段自动立起只给 30% */
+const RUN_WALL_REGEN=.25,RUN_WALL_REVIVE=.30;
 let GAME_MODE='meta';
 try{if(localStorage.getItem(MODE_KEY)==='run')GAME_MODE='run';}catch(e){}
 let RUN=null;   // {pool:[],modIds:[],cap}，只在本局有效
@@ -2261,7 +2276,7 @@ function openDraft(opt){
   if(!cards.length)return;
   cards.sort(()=>Math.random()-.5);   // 打散顺序，别让质变卡永远卡在第一位
   draftCur=cards;draftHold=true;
-  el.innerHTML=`<div class="drTitle">${isRun()?'轮回馈赠 · 三选一':'战地补给 · 三选一'}<span class="drHint">本局有效 · 第 ${state.wave} 波达成</span></div>`+
+  el.innerHTML=`<div class="drTitle">${isRun()?'轮回馈赠 · 三选一':'战地补给 · 三选一'}<span class="drHint">${forceRare?'代价换来的补偿 · 本局有效':'本局有效 · 第 '+state.wave+' 波达成'}</span></div>`+
     '<div class="drRow">'+cards.map((c,i)=>{
       const tier=c.tier||'common';
       const tag=tier==='epic'?'<i class="drTag">史诗 · 质变</i>':tier==='rare'?'<i class="drTag">稀有 · 质变</i>':'';
@@ -2828,8 +2843,17 @@ function update(dt){
   if(pendingEnemies.length){state.enemies.push(...pendingEnemies);pendingEnemies.length=0;}
   state.enemies=state.enemies.filter(e=>e.alive);
 
-  if(state.spawnQueue.length===0&&state.enemies.length===0){
-    addGold(Math.round(CFG.waveClearGold(state.wave)*(1+relicSum('clearGold'))*contractGoldMul()));   // 拾荒者：清波金 +30%
+    if(state.spawnQueue.length===0&&state.enemies.length===0){
+      /* 轮回模式清波自动回血（6.29）：之前破墙只能靠手点修补，一晚上 30 波点了 98 次修墙，
+         玩家 60% 的操作在补洞，割草的爽感被打断。现在每清一波：完好的段回 25%，
+         破掉的段自动立起来但只回 30%（想要满耐久仍得花钱修 —— 修墙留作应急，不再是常规操作）。 */
+      if(isRun()){
+        for(const s of state.walls){
+          if(s.broken){s.broken=false;s.hp=Math.round(s.maxHp*RUN_WALL_REVIVE);}
+          else if(s.hp<s.maxHp)s.hp=Math.min(s.maxHp,s.hp+s.maxHp*RUN_WALL_REGEN);
+        }
+      }
+      addGold(Math.round(CFG.waveClearGold(state.wave)*(1+relicSum('clearGold'))*contractGoldMul()));   // 拾荒者：清波金 +30%
     const drop=rollRelicDrop(state.wave);
     if(drop&&drop.relic){
       const r=drop.relic,t=RELIC_TIER[r.tier];
@@ -2906,6 +2930,9 @@ function runFinish(win){
     `<div class="rec">传承点 +${pts}（已并入主档，传承模式天赋树可用）</div>`+
     `<div class="trWrap"><button class="trBtn" id="backMeta">回到传承模式</button></div>`;
   runReport.style.display='block';
+  /* 结算时把战场压暗（6.29）：speedMul 早就归 0 了，但画面照常渲染，
+     玩家看不出「已经打完」，还会以为卡在最后一波。 */
+  try{document.body.classList.add('runOver');}catch(e){}
   const bm=document.getElementById('backMeta');
   if(bm)bm.onclick=()=>{setMode('meta');try{location.reload();}catch(e){}};
   runKills={};runGold=0;
